@@ -31,7 +31,7 @@ PLIST=$(ls ~/Library/LaunchAgents/com.copilot-ado-loop.*.plist | grep -v '\.bak\
 STATE_DIR=$(plutil -extract EnvironmentVariables.COPILOT_ADO_LOOP_STATE_DIR raw -o - "$PLIST")
 ```
 
-The loop repo is `~/Documents/workspace/copilot-ado-loop-v2` (binary `nightshift`; the
+The loop repo is `~/workspace/nightshift` (binary `nightshift`; the
 `copilot-ado-loop` alias is the same file). Never `cd` into the primary checkout to make
 changes — this command makes none, so reading from it is fine.
 

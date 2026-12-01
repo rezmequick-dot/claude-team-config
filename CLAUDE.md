@@ -129,7 +129,7 @@ output could be wide. And assume **tool output is persisted**: anything printed 
 transcript on disk and outlives the session that printed it.
 
 ## Claude Config Repo Sync
-Canonical config source: https://github.com/rezmequick-dot/claude-team-config (Mac: `~/Documents/workspace/claude-team-config`).
+Canonical config source: https://github.com/rezmequick-dot/claude-team-config (Mac: `~/workspace/claude-team-config`).
 
 Covers: `~/.claude/CLAUDE.md`, `~/.claude/agents/*.md`, `~/.claude/commands/*.md`,
 `~/.claude/hooks/*.sh`.
