@@ -46,6 +46,16 @@ unquoted=$(printf '%s' "$text" | perl -0777 -pe '
 ')
 case "$unquoted" in *"$SIGNATURE_TEXT"*) exit 0 ;; esac
 
+# Close any <blockquote> the body left open, or the footer would land inside the quote:
+# a sanitiser that closes it at the end then hides the agent's only signature from
+# nightshift, which ignores quoted signatures. Markdown passes raw HTML through, so this
+# applies to both formats. Empty when every quote is closed, so the footer is unchanged.
+text=$(printf '%s' "$text" | perl -0777 -pe '
+  my $open  = () = /<blockquote\b/gi;
+  my $close = () = /<\/blockquote\s*>/gi;
+  $_ .= "</blockquote>" x ($open - $close) if $open > $close;
+')
+
 # The tool accepts Markdown (its default) or Html; emit a separator valid in whichever is set.
 format=$(printf '%s' "$input" | jq -r '.tool_input.format // "Markdown"')
 if [ "$format" = "Html" ]; then
