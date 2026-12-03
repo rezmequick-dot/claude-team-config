@@ -159,12 +159,6 @@ When the repo is updated: port back the same way, and copy wholesale **only** fo
 are genuinely identical — `CLAUDE.md` is the one that reliably is. Do this at the end of any
 session where config changed.
 
-## Semantic Code Search (CocoIndex MCP)
-MCP server `cocoindex-search` provides: `index_project(path)`, `search_code(query, project_path?, limit?)`, `list_indexed_projects()`.
-- Before using Glob or Grep on an indexed codebase, call `search_code` first. Fall back to Glob/Grep only if results are insufficient.
-- If a new project directory is not yet indexed, offer to run `index_project`.
-- Use `search_code` results to read only targeted file sections via `Read` with `offset`/`limit`.
-
 ## General Preferences
 - Always read a file before editing it.
 - Prefer editing existing files over creating new ones.
