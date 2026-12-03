@@ -34,7 +34,27 @@ text=$(printf '%s' "$input" | jq -r '.tool_input.text // empty')
 [ -n "$text" ] || exit 0
 
 # Idempotent: an `update` action re-sends existing body text, so never sign twice.
-case "$text" in *"$SIGNATURE_TEXT"*) exit 0 ;; esac
+# Only an UNQUOTED signature counts as this comment's own. A signature inside a quote
+# belongs to the comment being quoted; skipping on it sent an agent's reply out unsigned,
+# and nightshift then read that reply as the Stakeholder's answer. Strip Markdown `>`
+# lines and <blockquote> content (innermost first, so nesting works; an unclosed tag
+# quotes to the end) before looking. Erring here signs too often, never too rarely.
+unquoted=$(printf '%s' "$text" | perl -0777 -pe '
+  1 while s{<blockquote\b[^>]*>(?:(?!<blockquote\b).)*?</blockquote>}{}gis;
+  s{<blockquote\b.*}{}gis;
+  s{^[ \t]*>.*$}{}mg;
+')
+case "$unquoted" in *"$SIGNATURE_TEXT"*) exit 0 ;; esac
+
+# Close any <blockquote> the body left open, or the footer would land inside the quote:
+# a sanitiser that closes it at the end then hides the agent's only signature from
+# nightshift, which ignores quoted signatures. Markdown passes raw HTML through, so this
+# applies to both formats. Empty when every quote is closed, so the footer is unchanged.
+text=$(printf '%s' "$text" | perl -0777 -pe '
+  my $open  = () = /<blockquote\b/gi;
+  my $close = () = /<\/blockquote\s*>/gi;
+  $_ .= "</blockquote>" x ($open - $close) if $open > $close;
+')
 
 # The tool accepts Markdown (its default) or Html; emit a separator valid in whichever is set.
 format=$(printf '%s' "$input" | jq -r '.tool_input.format // "Markdown"')
