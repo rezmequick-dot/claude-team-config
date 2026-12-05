@@ -9,13 +9,21 @@ instruction to use it, and on 2026-09-08 an agent session opened turnoverly spec
 hand-authored work and a diagnosis was built on that false premise. A hook does not depend on
 what the model remembered.
 
-Hooks **rewrite** the call rather than blocking it — the action still happens, correctly
-attributed.
+Where a hook can sign the call safely it **rewrites** it, so the action still happens,
+correctly attributed. Where it cannot (a shell string, or an ADO write with no text field) it
+**denies** the call and says exactly what to add; an unsignable write blocks rather than passes.
 
 | Hook | Fires on | Effect |
 |---|---|---|
 | `ado-comment-signature.sh` | `mcp__azure-devops__wit_work_item_comment_write` | Appends `_Posted by Claude Code on behalf of Jason Anthony._` to the comment body |
+| `ado-mcp-write-guard.sh` | `mcp__azure-devops__.*` | Denies unsigned structural ADO writes (any `*_write` tool, or an action that names a write verb). Read actions (`get`, `get_*`, `list`, `list_*`, `my`, `wiql`) on non-`*_write` tools pass |
+| `agent-write-guard.sh` | `Bash` | Denies mutating `gh` and `az` commands (PR/issue writes, write-method `gh api`, ADO work-item and PR writes) unless the signature is in the command or a readable `--body-file` |
 | `gh-bot-identity.sh` | `Bash` | Reruns mutating `gh` commands under the `earthandwater-beep` token |
+
+Both guards skip sessions with `NIGHTSHIFT_AGENT_SESSION` set, so a deny cannot stall a loop
+stage run. `agent-write-guard.sh` also skips sessions whose working directory is inside
+`LOOP_OWNED_CHECKOUT`, the checkout the loop daemon owns. It is empty by default: set it in the
+environment Claude Code runs in, or loop-spawned sessions there will be denied too.
 
 ## Install
 
@@ -38,13 +46,20 @@ vendored in this repo because it holds machine-specific MCP config and permissio
        {
          "matcher": "Bash",
          "hooks": [
-           { "type": "command", "command": "/Users/<you>/.claude/hooks/gh-bot-identity.sh", "timeout": 10 }
+           { "type": "command", "command": "/Users/<you>/.claude/hooks/gh-bot-identity.sh", "timeout": 10 },
+           { "type": "command", "command": "/Users/<you>/.claude/hooks/agent-write-guard.sh", "timeout": 10 }
          ]
        },
        {
          "matcher": "mcp__azure-devops__wit_work_item_comment_write",
          "hooks": [
            { "type": "command", "command": "/Users/<you>/.claude/hooks/ado-comment-signature.sh", "timeout": 10 }
+         ]
+       },
+       {
+         "matcher": "mcp__azure-devops__.*",
+         "hooks": [
+           { "type": "command", "command": "/Users/<you>/.claude/hooks/ado-mcp-write-guard.sh", "timeout": 10 }
          ]
        }
      ]
@@ -83,8 +98,19 @@ provenance of automated work.
 ## What hooks cannot cover
 
 Structural ADO writes — hyperlinks, state transitions, field and link changes — carry no
-comment, so nothing mechanical can mark them. That case is a standing rule in `CLAUDE.md`:
-follow a structural ADO write with a short comment saying what changed and why.
+comment, so no hook can sign them. The two guards stop them going out unsigned through the MCP
+or `az`, but the signature itself still comes from the standing rule in `CLAUDE.md`: follow a
+structural ADO write with a short comment saying what changed and why (or use
+`az boards work-item update --discussion`, which writes both atomically).
+
+To check `ado-mcp-write-guard.sh`, a read should print nothing and a write should print a deny:
+
+```sh
+echo '{"tool_name":"mcp__azure-devops__wit_work_item","tool_input":{"action":"get_batch","ids":[1,2]}}' \
+  | ~/.claude/hooks/ado-mcp-write-guard.sh
+echo '{"tool_name":"mcp__azure-devops__wit_work_item_write","tool_input":{"action":"update","id":1}}' \
+  | ~/.claude/hooks/ado-mcp-write-guard.sh | jq -r '.hookSpecificOutput.permissionDecision'
+```
 
 ## Status: `gh-bot-identity.sh` is not yet in this repo
 
