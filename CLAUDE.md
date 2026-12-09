@@ -128,6 +128,33 @@ whole-line, no "dump it and eyeball it". Prefer a typed reader over grep:
 output could be wide. And assume **tool output is persisted**: anything printed lands in a
 transcript on disk and outlives the session that printed it.
 
+**7. Authenticated responses and personal data are secrets too. Print named fields, never bodies.**
+Rule 6 covers files; the same failure happens with live traffic. On 2026-12-08 a session
+debugging a store page from a signed-in Playwright profile printed the first 700 chars of
+every API response "to see the shape". That put the Stakeholder's name, home address, phone,
+birthday, email, a sign-in code and an access token into the transcript. A regex that
+redacted a few anticipated key names did nothing: the secrets were in fields nobody guessed.
+
+So, for anything that comes from a signed-in session (network sniffing, HAR files, cookies,
+localStorage, GraphQL/REST responses, browser `get_page_text` on account pages):
+- Parse it and print **only the specific fields you need** (`j.data.maintenanceWindows`).
+  If you don't know the shape yet, print key names and value types/lengths, not values.
+- Treat PII (name, address, phone, email, birthday, account ids) exactly like a token.
+- Never print request bodies: auth codes and tokens travel in them.
+- If something sensitive does get printed, **stop and tell the Stakeholder immediately**:
+  what was exposed, where it now lives, and how to revoke it. Don't bury it in a summary.
+
+**Enforcement (hooks, not memory).** `hooks/secret-output-guard.sh` (PreToolUse/Bash) denies
+commands that print shapeless secrets (keychain `-w` to stdout, `printenv`/`env` dumps,
+echoing `$*TOKEN`-style variables, raw reads of credential files) and streams every other
+command's output through `hooks/redact-output.pl`, which strips secrets by shape and PII by
+key. `hooks/credential-read-guard.sh` (PreToolUse/Read|Grep) blocks whole-file reads of
+credential files. `hooks/mcp-output-redact.sh` (PostToolUse/mcp__.*) runs every MCP result
+(browser page text, network logs, connector reads) through the same redactor before the
+model sees it. There is deliberately no bypass. They cannot redact **images**, so never
+screenshot a page that shows secrets or account details, and shapeless secrets printed with
+no key still pass through — the rules above remain the first guard, the hooks the backstop.
+
 ## Claude Config Repo Sync
 Canonical config source: https://github.com/rezmequick-dot/claude-team-config (Mac: `~/workspace/claude-team-config`).
 

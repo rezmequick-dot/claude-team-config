@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+#
+# PostToolUse/mcp__.* — redact secrets and PII from MCP tool results before Claude sees them.
+#
+# WHY
+#   secret-output-guard.sh only covers Bash. Browser and connector tools (page text, network
+#   logs, API reads) return the same kind of authenticated data, and their results are
+#   persisted to the transcript too. CLAUDE.md rule 7.
+#
+# BEHAVIOUR
+#   Runs every string in the tool result through redact-output.pl (--json mode). If anything
+#   changed, returns the redacted result as updatedMCPToolOutput so the original never reaches
+#   the model. If nothing changed, does nothing.
+#
+# KNOWN GAPS
+#   - Images (screenshots) cannot be redacted. Don't screenshot pages showing secrets.
+#   - If redaction fails (unparseable result), the original passes through: blocking every
+#     MCP call on a parser error would be worse. The failure is noted to the model.
+set -uo pipefail
+
+REDACTOR="$HOME/.claude/hooks/redact-output.pl"
+input=$(cat)
+
+orig=$(printf '%s' "$input" | jq -c '.tool_response // empty' 2>/dev/null)
+[ -n "$orig" ] && [ "$orig" != "null" ] || exit 0
+
+if ! red=$(printf '%s' "$orig" | /usr/bin/perl "$REDACTOR" --json 2>/dev/null); then
+  jq -n '{hookSpecificOutput:{hookEventName:"PostToolUse",additionalContext:"mcp-output-redact: could not parse this tool result, so it was NOT redacted. Do not repeat any secret or personal data it contains."}}'
+  exit 0
+fi
+
+# Compare canonical forms so key order alone doesn't count as a change.
+[ "$(printf '%s' "$orig" | jq -cS .)" = "$(printf '%s' "$red" | jq -cS .)" ] && exit 0
+
+jq -n --argjson r "$red" '{hookSpecificOutput:{hookEventName:"PostToolUse",updatedMCPToolOutput:$r}}'

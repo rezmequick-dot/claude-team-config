@@ -1,6 +1,7 @@
 # Hooks
 
-`PreToolUse` hooks that make agent-authored actions self-identifying.
+Hooks that make agent-authored actions self-identifying, and that keep secrets and personal
+data out of tool output (and so out of the persisted transcript).
 
 These are **enforcement**, not instruction. The rules they encode already existed as written
 guidance and did not hold: the agent GitHub account was created 2026-09-02 with a documented
@@ -19,6 +20,10 @@ correctly attributed. Where it cannot (a shell string, or an ADO write with no t
 | `ado-mcp-write-guard.sh` | `mcp__azure-devops__.*` | Denies unsigned structural ADO writes (any `*_write` tool, or an action that names a write verb). Read actions (`get`, `get_*`, `list`, `list_*`, `my`, `wiql`) on non-`*_write` tools pass |
 | `agent-write-guard.sh` | `Bash` | Denies mutating `gh` and `az` commands (PR/issue writes, write-method `gh api`, ADO work-item and PR writes) unless the signature is in the command or a readable `--body-file` |
 | `gh-bot-identity.sh` | `Bash` | Reruns mutating `gh` commands under the `earthandwater-beep` token |
+| `secret-output-guard.sh` | `Bash` | Denies commands that print shapeless secrets (keychain `-w` to stdout, `printenv`/`env` dumps, echoing `$*TOKEN`-style variables, raw reads of credential files); rewrites every other command so stdout+stderr stream through `redact-output.pl`. Exit status and working directory are preserved. No bypass |
+| `credential-read-guard.sh` | `Read`, `Grep` | Denies whole-file `Read` (and content-mode `Grep`) of `.env*`, `.netrc`, `.npmrc`, `credentials*`, private keys and LaunchAgent plists; `*.example` passes |
+| `mcp-output-redact.sh` | `PostToolUse` `mcp__.*` | Runs every MCP result through `redact-output.pl --json` and replaces it via `updatedMCPToolOutput` when anything was redacted |
+| `redact-output.pl` | (helper) | Shape-based redactor: known token shapes, JWTs, Slack webhooks, Bearer creds, secret-named keys, and PII-named keys (email, phone, birthday, address, names). Not registered itself |
 
 Both guards skip sessions with `NIGHTSHIFT_AGENT_SESSION` set, so a deny cannot stall a loop
 stage run. `agent-write-guard.sh` also skips sessions whose working directory is inside
@@ -34,8 +39,8 @@ vendored in this repo because it holds machine-specific MCP config and permissio
 
    ```sh
    mkdir -p ~/.claude/hooks
-   cp hooks/*.sh ~/.claude/hooks/
-   chmod +x ~/.claude/hooks/*.sh
+   cp hooks/*.sh hooks/*.pl ~/.claude/hooks/
+   chmod +x ~/.claude/hooks/*.sh ~/.claude/hooks/*.pl
    ```
 
 2. Merge into `~/.claude/settings.json` (additive — keep any existing `hooks` entries):
@@ -47,7 +52,14 @@ vendored in this repo because it holds machine-specific MCP config and permissio
          "matcher": "Bash",
          "hooks": [
            { "type": "command", "command": "/Users/<you>/.claude/hooks/gh-bot-identity.sh", "timeout": 10 },
-           { "type": "command", "command": "/Users/<you>/.claude/hooks/agent-write-guard.sh", "timeout": 10 }
+           { "type": "command", "command": "/Users/<you>/.claude/hooks/agent-write-guard.sh", "timeout": 10 },
+           { "type": "command", "command": "/Users/<you>/.claude/hooks/secret-output-guard.sh", "timeout": 10 }
+         ]
+       },
+       {
+         "matcher": "Read|Grep",
+         "hooks": [
+           { "type": "command", "command": "/Users/<you>/.claude/hooks/credential-read-guard.sh", "timeout": 10 }
          ]
        },
        {
@@ -60,6 +72,14 @@ vendored in this repo because it holds machine-specific MCP config and permissio
          "matcher": "mcp__azure-devops__.*",
          "hooks": [
            { "type": "command", "command": "/Users/<you>/.claude/hooks/ado-mcp-write-guard.sh", "timeout": 10 }
+         ]
+       }
+     ],
+     "PostToolUse": [
+       {
+         "matcher": "mcp__.*",
+         "hooks": [
+           { "type": "command", "command": "/Users/<you>/.claude/hooks/mcp-output-redact.sh", "timeout": 15 }
          ]
        }
      ]
@@ -94,6 +114,18 @@ identity, which is the opposite of the intent. The script guards against this th
 (loop env vars, an already-set `GH_TOKEN`, and the loop-owned checkout path) and is biased
 toward doing nothing: a missed rewrite costs one manual prefix, a wrong one corrupts the
 provenance of automated work.
+
+To check the secret guards (fake values only), the first should print `gh_[REDACTED]`, the
+second `deny`:
+
+```sh
+echo 'x ghp_FAKEfakeFAKEfakeFAKEfake1234' | perl ~/.claude/hooks/redact-output.pl
+echo '{"tool_input":{"command":"printenv"}}' \
+  | ~/.claude/hooks/secret-output-guard.sh | jq -r '.hookSpecificOutput.permissionDecision'
+```
+
+The redactor cannot see images (screenshots) or shapeless secrets printed with no key; see
+`CLAUDE.md` Token and Secret Handling rule 7.
 
 ## What hooks cannot cover
 
