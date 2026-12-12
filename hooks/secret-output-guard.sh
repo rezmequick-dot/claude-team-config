@@ -29,7 +29,8 @@
 #   - Shapeless secrets printed some way this hook does not recognise still pass through.
 set -uo pipefail
 # Windows (Git Bash) jq fixes; a no-op elsewhere.
-. "$(dirname "${BASH_SOURCE[0]}")/_portable.sh" 2>/dev/null || true
+. "$(dirname "${BASH_SOURCE[0]}")/_portable.sh" 2>/dev/null ||
+  case "${OSTYPE:-}" in msys* | cygwin*) echo "$0: _portable.sh missing; jq output may carry CRLF" >&2 ;; esac
 
 REDACTOR="$HOME/.claude/hooks/redact-output.pl"
 
@@ -86,5 +87,8 @@ wrapped="__zr_d=\$(mktemp \"\${TMPDIR:-/tmp}/zr.XXXXXX\"); setopt pipefail 2>/de
 { eval \"\$(printf %s '$b64' | base64 --decode)\"; __zr_rc=\$?; pwd >| \"\$__zr_d\" 2>/dev/null; exit \$__zr_rc; } 2>&1 | /usr/bin/perl '$REDACTOR'
 __zr_rc=\$?; [ -s \"\$__zr_d\" ] && cd \"\$(cat \"\$__zr_d\")\" 2>/dev/null; rm -f \"\$__zr_d\"; (exit \$__zr_rc)"
 
-jq -n --arg c "$wrapped" --argjson orig "$(printf '%s' "$input" | jq '.tool_input')" \
-  '{hookSpecificOutput:{hookEventName:"PreToolUse",updatedInput:($orig + {command:$c})}}'
+# Values go to jq on stdin, never as --arg/--argjson: a native Windows jq.exe fails with
+# "Argument list too long" past ~32 KB, the hook then prints nothing, and the command runs
+# unredacted (fail-open).
+{ printf '%s' "$input" | jq -c '.tool_input'; printf '%s' "$wrapped" | jq -Rs .; } |
+  jq -s '{hookSpecificOutput:{hookEventName:"PreToolUse",updatedInput:(.[0] + {command:.[1]})}}'
