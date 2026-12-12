@@ -22,6 +22,7 @@ correctly attributed. Where it cannot (a shell string, or an ADO write with no t
 | `gh-bot-identity.sh` | `Bash` | Reruns mutating `gh` commands under the `earthandwater-beep` token |
 | `secret-output-guard.sh` | `Bash` | Denies commands that print shapeless secrets (keychain `-w` to stdout, `printenv`/`env` dumps, echoing `$*TOKEN`-style variables, raw reads of credential files); rewrites every other command so stdout+stderr stream through `redact-output.pl`. Exit status and working directory are preserved. No bypass |
 | `nightshift-decide-gate.sh` | `Bash` | Returns `permissionDecision: "ask"` for a `nightshift decide` or `copilot-ado-loop decide` command (binary path, `npx`/`pnpm dlx`/`node ...`, `bash -c`, or any `decide` with `--batch`/`--sha256`), with a reason saying it is a Stakeholder decision batch and listing every action in the `--batch` file; **denies** it when `--sha256` is missing or does not match the file, a flag repeats, the call is compound (`;` `&&` `\|` `$(...)`), or a field exceeds 4000 characters. A mention of the command inside a quoted string passes. See "Decision gate" below |
+| `subagent-git-guard.sh` | `Bash` | Subagent calls only (hook input carries `agent_id`): denies `merge`, `rebase`, `reset`, `commit`, `cherry-pick`, `revert`, `pull`, `checkout`, `switch`, `stash` (not `list`/`show`), `am`, `clean`, `restore` when the target is a repo's main checkout. Linked worktrees pass. A `cd` earlier in the command, `--git-dir`/`--work-tree`, or a target that is not a repo also denies. Main-session calls pass. See "Subagent git guard" below |
 | `credential-read-guard.sh` | `Read`, `Grep` | Denies whole-file `Read` (and content-mode `Grep`) of `.env*`, `.netrc`, `.npmrc`, `credentials*`, private keys and LaunchAgent plists; `*.example` passes |
 | `mcp-output-redact.sh` | `PostToolUse` `mcp__.*` | Runs every MCP result through `redact-output.pl --json` and replaces it via `updatedMCPToolOutput` when anything was redacted |
 | `redact-output.pl` | (helper) | Shape-based redactor: known token shapes, JWTs, Slack webhooks, Bearer creds, secret-named keys, and PII-named keys (email, phone, birthday, address, names). Not registered itself |
@@ -63,7 +64,8 @@ vendored in this repo because it holds machine-specific MCP config and permissio
            { "type": "command", "command": "/Users/<you>/.claude/hooks/gh-bot-identity.sh", "timeout": 10 },
            { "type": "command", "command": "/Users/<you>/.claude/hooks/agent-write-guard.sh", "timeout": 10 },
            { "type": "command", "command": "/Users/<you>/.claude/hooks/secret-output-guard.sh", "timeout": 10 },
-           { "type": "command", "command": "/Users/<you>/.claude/hooks/nightshift-decide-gate.sh", "timeout": 10 }
+           { "type": "command", "command": "/Users/<you>/.claude/hooks/nightshift-decide-gate.sh", "timeout": 10 },
+           { "type": "command", "command": "/Users/<you>/.claude/hooks/subagent-git-guard.sh", "timeout": 10 }
          ]
        },
        {
@@ -238,6 +240,31 @@ wrong or stale hash, symlink, missing file, variable path, oversize, bad JSON, n
 repeated flags, decoys in compound commands, over-length fields, other binary names), plus
 checks that the reason carries the batch text, its hash, full-length fields and escaped
 newlines.
+
+## Subagent git guard: `subagent-git-guard.sh`
+
+A review subagent asked to make its own scratch worktree ran
+`git worktree add <dir> ; cd <dir> ; git merge pr/N`. The add failed, the `;` chain carried on,
+and the merge landed in the application repo's real main checkout. A subagent never needs to move
+HEAD or the index of a main checkout: the main session owns branches, pulls and merges there, and
+a subagent that needs a checkout of its own is started with the Agent tool's
+`isolation: "worktree"`.
+
+Claude Code puts `agent_id` and `agent_type` in the hook input for calls made by a subagent and
+leaves them out for the main session (checked by logging both kinds of call). The guard keys on
+that, so `/feature-dev`, `/pr-merged` and the check-in's own merges are unaffected.
+
+"Main checkout" means git-dir equals git-common-dir, so it needs no list of repos. The target is
+`git -C <path>` when given, otherwise the call's cwd. After a `cd` in the same command the real
+directory depends on whether the `cd` succeeded, so a mutating git there is denied with a
+request to use `git -C`.
+
+Not covered: commands assembled at run time, plumbing (`update-ref`, `read-tree`), aliases, and
+file edits through Write/Edit.
+
+`hooks/test-subagent-git-guard.sh` builds a throwaway repo with a main checkout and a linked
+worktree and runs 16 deny cases (including the incident command), 10 subagent allow cases and 3
+main-session cases.
 
 ## What hooks cannot cover
 
