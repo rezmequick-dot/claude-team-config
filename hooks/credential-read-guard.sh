@@ -13,11 +13,15 @@
 #   and LaunchAgent plists, and Grep in content mode on the same paths. Grep with
 #   files_with_matches / count output is allowed. The denial names the safe alternative.
 set -uo pipefail
+# Windows (Git Bash) jq fixes; a no-op elsewhere.
+. "$(dirname "${BASH_SOURCE[0]}")/_portable.sh" 2>/dev/null || true
 
 input=$(cat)
 tool=$(printf '%s' "$input" | jq -r '.tool_name // empty')
 path=$(printf '%s' "$input" | jq -r '.tool_input.file_path // .tool_input.path // empty')
 [ -n "$path" ] || exit 0
+# Windows paths arrive as C:\Users\...\.env; the patterns below match on '/'.
+path=${path//\\//}
 
 CRED='(^|/)(\.env(\.[A-Za-z0-9_-]+)?|\.netrc|\.npmrc|\.pypirc|credentials(\.json)?|id_(rsa|ed25519|ecdsa)|[^/]+\.(pem|key|p12|pfx))$|LaunchAgents/[^/]+\.plist$'
 [[ "$path" =~ $CRED ]] || exit 0

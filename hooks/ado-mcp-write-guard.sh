@@ -20,6 +20,8 @@
 #
 # A call whose input already contains the signature is allowed (e.g. a comment-bearing tool).
 set -uo pipefail
+# Windows (Git Bash) jq fixes; a no-op elsewhere.
+. "$(dirname "${BASH_SOURCE[0]}")/_portable.sh" 2>/dev/null || true
 
 MARKER='on behalf of Jason Anthony'
 SIG='Posted by Claude Code on behalf of Jason Anthony.'

@@ -1,0 +1,4 @@
+# Shell and Perl scripts must keep LF on every checkout. On Windows with core.autocrlf=true
+# they would otherwise get CRLF, and bash fails on the trailing \r (`set: pipefail\r: invalid option`).
+*.sh text eol=lf
+*.pl text eol=lf

@@ -28,6 +28,8 @@
 #     output (browser page text, network logs) is not redacted; CLAUDE.md rule 7 covers it.
 #   - Shapeless secrets printed some way this hook does not recognise still pass through.
 set -uo pipefail
+# Windows (Git Bash) jq fixes; a no-op elsewhere.
+. "$(dirname "${BASH_SOURCE[0]}")/_portable.sh" 2>/dev/null || true
 
 REDACTOR="$HOME/.claude/hooks/redact-output.pl"
 
@@ -80,7 +82,7 @@ fi
 [[ "$cmd" == *__zr_d* ]] && exit 0   # already wrapped
 
 b64=$(printf '%s' "$cmd" | base64 | tr -d '\n')
-wrapped="__zr_d=\$(mktemp -t zr); setopt pipefail 2>/dev/null || set -o pipefail
+wrapped="__zr_d=\$(mktemp \"\${TMPDIR:-/tmp}/zr.XXXXXX\"); setopt pipefail 2>/dev/null || set -o pipefail
 { eval \"\$(printf %s '$b64' | base64 --decode)\"; __zr_rc=\$?; pwd >| \"\$__zr_d\" 2>/dev/null; exit \$__zr_rc; } 2>&1 | /usr/bin/perl '$REDACTOR'
 __zr_rc=\$?; [ -s \"\$__zr_d\" ] && cd \"\$(cat \"\$__zr_d\")\" 2>/dev/null; rm -f \"\$__zr_d\"; (exit \$__zr_rc)"
 

@@ -25,6 +25,8 @@
 #   and why. The ADO-533/534 hyperlink backfill is the worked example — a silent structural
 #   write, indistinguishable from a Stakeholder edit.
 set -uo pipefail
+# Windows (Git Bash) jq fixes; a no-op elsewhere.
+. "$(dirname "${BASH_SOURCE[0]}")/_portable.sh" 2>/dev/null || true
 
 SIGNATURE_TEXT="Posted by Claude Code on behalf of Jason Anthony."
 

@@ -17,6 +17,8 @@
 #   - If redaction fails (unparseable result), the original passes through: blocking every
 #     MCP call on a parser error would be worse. The failure is noted to the model.
 set -uo pipefail
+# Windows (Git Bash) jq fixes; a no-op elsewhere.
+. "$(dirname "${BASH_SOURCE[0]}")/_portable.sh" 2>/dev/null || true
 
 REDACTOR="$HOME/.claude/hooks/redact-output.pl"
 input=$(cat)
