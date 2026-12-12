@@ -110,6 +110,22 @@ review of the same head SHA is current; reuse it. Otherwise run one agent per it
 (one message, several Agent calls; at most 6 at once). Each agent is read-only: it must not
 comment, label, approve, close or merge anything, whatever its own instructions allow.
 
+**Start every review agent with `isolation: "worktree"`.** The harness then creates the worktree
+before the agent's first command and removes it afterwards. Never ask an agent to make its own
+scratch worktree: on 2026-12-12 a reviewer's `git worktree add` failed, its `;`-chained commands
+carried on, and a `git merge` ran in the application repo's real `main` checkout. Put these
+lines in every brief:
+
+- Work only in the worktree you were started in. Never run `git merge`, `reset`, `rebase`,
+  `commit`, `pull`, `checkout` or `switch` against the application or loop repo's
+  main checkouts themselves; to look at another branch there, use
+  `git -C <repo> show` or `git -C <repo> diff`.
+- Chain dependent commands with `&&`, never `;`, so a failed step stops the rest.
+- Run tests in the foreground with a timeout and no watch mode
+  (`npx jest --watchAll=false --forceExit <files>`). Start nothing in the background.
+- Before reporting, stop every process you started. If anything touched a checkout outside your
+  worktree, say so first in your report, with what you did about it.
+
 - **spec** → `spec-reviewer`. Give it the PR, ADO id and repo; tell it this is report-only and
   to return its verdict, issues by severity, and the merge recommendation it would make.
 - **change, held or unreviewed** → `senior-code-reviewer`. Give it the PR, the ticket's approved
@@ -127,6 +143,25 @@ comment, label, approve, close or merge anything, whatever its own instructions 
   with the open item that would unblock it).
 
 Save each agent result to the cache file (`umask 077`), keyed by the head SHA it judged.
+
+**After the agents return, check the checkouts yourself.** Do not rely on an agent saying it
+left nothing behind; the 2026-12-12 merge was found only because the agent admitted it.
+
+```bash
+for r in "$APP_REPO_DIR" "$LOOP_REPO_DIR"; do
+  echo "== $r"; git -C "$r" status -sb | head -3
+  git -C "$r" reflog -5 --date=iso --format='%h %gd %gs'
+  git -C "$r" worktree list
+done
+ps -axo pid,etime,command | grep -E 'worktrees/|scratchpad/' | grep -v grep
+```
+
+Run this same block once **before** starting the agents and keep the output as the baseline.
+Compare the two: no new reflog entries in the main checkouts, no new
+untracked or modified files, no worktree or process an agent left behind. Anything else is an
+item in the briefing's lead lines: what was found, who did it, and whether it is still unfixed.
+Never list it as fixed unless you fixed it and checked the result. Stop leftover processes from
+this session by PID, and remove leftover worktrees only once nothing is running in them.
 
 ## Step 4: Evidence of what was checked
 
