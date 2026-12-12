@@ -21,7 +21,7 @@ correctly attributed. Where it cannot (a shell string, or an ADO write with no t
 | `agent-write-guard.sh` | `Bash` | Denies mutating `gh` and `az` commands (PR/issue writes, write-method `gh api`, ADO work-item and PR writes) unless the signature is in the command or a readable `--body-file` |
 | `gh-bot-identity.sh` | `Bash` | Reruns mutating `gh` commands under the `earthandwater-beep` token |
 | `secret-output-guard.sh` | `Bash` | Denies commands that print shapeless secrets (keychain `-w` to stdout, `printenv`/`env` dumps, echoing `$*TOKEN`-style variables, raw reads of credential files); rewrites every other command so stdout+stderr stream through `redact-output.pl`. Exit status and working directory are preserved. No bypass |
-| `nightshift-decide-gate.sh` | `Bash` | Returns `permissionDecision: "ask"` for any `nightshift decide` command (binary path, `npx`/`pnpm dlx`/`node ...`, after `&&` `;` `\|`, inside `$(...)` or `bash -c`), with a reason saying it is a Stakeholder decision batch and listing every action in the `--batch` file; **denies** it when `--sha256` is missing or does not match the file. A mention of the command inside a quoted string passes. See "Decision gate" below |
+| `nightshift-decide-gate.sh` | `Bash` | Returns `permissionDecision: "ask"` for a `nightshift decide` or `copilot-ado-loop decide` command (binary path, `npx`/`pnpm dlx`/`node ...`, `bash -c`, or any `decide` with `--batch`/`--sha256`), with a reason saying it is a Stakeholder decision batch and listing every action in the `--batch` file; **denies** it when `--sha256` is missing or does not match the file, a flag repeats, the call is compound (`;` `&&` `\|` `$(...)`), or a field exceeds 4000 characters. A mention of the command inside a quoted string passes. See "Decision gate" below |
 | `credential-read-guard.sh` | `Read`, `Grep` | Denies whole-file `Read` (and content-mode `Grep`) of `.env*`, `.netrc`, `.npmrc`, `credentials*`, private keys and LaunchAgent plists; `*.example` passes |
 | `mcp-output-redact.sh` | `PostToolUse` `mcp__.*` | Runs every MCP result through `redact-output.pl --json` and replaces it via `updatedMCPToolOutput` when anything was redacted |
 | `redact-output.pl` | (helper) | Shape-based redactor: known token shapes, JWTs, Slack webhooks, Bearer creds, secret-named keys, and PII-named keys (email, phone, birthday, address, names). Not registered itself |
@@ -178,6 +178,15 @@ a mismatch, so a batch swapped between the prompt and the run fails. Symlinks, n
 files, files over 256 KiB, unparseable JSON and a `--batch` path given as a shell variable are
 denied too.
 
+**What is shown is what runs.** The hook denies a command where `--batch` or `--sha256`
+appears more than once anywhere (decide keeps the last value, so a repeat could show one batch
+and queue another), and any decide call that is not a single simple command (`;`, `&&`, `||`,
+pipes, redirects, newlines, command substitution), because those can carry a decoy flag. Every
+text field is shown in full, JSON-quoted so a newline cannot draw a fake action line; a field
+over 4000 characters is denied rather than clipped, matching decide's own cap. The gate matches
+the `copilot-ado-loop` alias, and any `decide` word together with `--batch` or `--sha256`
+whatever the binary is called.
+
 **Which modes prompt.** Per the Claude Code docs (hooks, "PreToolUse `ask` decisions in auto
 mode"): "In auto mode, a PreToolUse hook's `"ask"` normally sends the tool call to the
 permission prompt, and the classifier doesn't decide it." For `bypassPermissions` the docs say
@@ -191,7 +200,11 @@ mode, including `bypassPermissions`", and which still prompt when a hook returns
 "permissions": {
   "ask": [
     "Bash(nightshift decide:*)",
-    "Bash(*nightshift decide*)"
+    "Bash(*nightshift decide*)",
+    "Bash(copilot-ado-loop decide:*)",
+    "Bash(*copilot-ado-loop decide*)",
+    "Bash(*decide --batch*)",
+    "Bash(*decide*--sha256*)"
   ]
 }
 ```
@@ -213,9 +226,11 @@ echo '{"tool_input":{"command":"grep \"nightshift decide\" notes.md"}}' \
   | ~/.claude/hooks/nightshift-decide-gate.sh
 ```
 
-`hooks/test-nightshift-decide-gate.sh` runs 13 ask, 10 pass-through and 9 deny payloads (missing,
-wrong or stale hash, symlink, missing file, variable path, oversize, bad JSON, no `--batch`),
-plus checks that the reason carries the batch text and its hash.
+`hooks/test-nightshift-decide-gate.sh` runs the ask, pass-through and deny payloads (missing,
+wrong or stale hash, symlink, missing file, variable path, oversize, bad JSON, no `--batch`,
+repeated flags, decoys in compound commands, over-length fields, other binary names), plus
+checks that the reason carries the batch text, its hash, full-length fields and escaped
+newlines.
 
 ## What hooks cannot cover
 

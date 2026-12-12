@@ -238,7 +238,8 @@ the rest. Then, in this order:
      `nightshift decide --batch <file> --sha256 <hex>` **once per reply**. The hash binds the
      Stakeholder's approval to those exact bytes: the hook denies a missing or mismatched hash,
      and `decide` re-hashes what it reads and refuses a mismatch. Do not edit the file after
-     hashing. A PreToolUse hook (`hooks/nightshift-decide-gate.sh`) stops for the Stakeholder to
+     hashing. Run it as a single simple command, each flag once, with no `cd … &&`, pipes or
+     redirects: the hook denies anything else. Keep each text field under 4000 characters. A PreToolUse hook (`hooks/nightshift-decide-gate.sh`) stops for the Stakeholder to
      approve the batch; do not try to route around it. If it is denied, report that and stop.
    - A rev conflict is parked by the daemon, not applied. Report it as pending, not done.
 6. **nightshift merges**: after merging, run `nightshift upgrade --dry-run`, then `nightshift
