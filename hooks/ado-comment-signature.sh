@@ -25,6 +25,9 @@
 #   and why. The ADO-533/534 hyperlink backfill is the worked example — a silent structural
 #   write, indistinguishable from a Stakeholder edit.
 set -uo pipefail
+# Windows (Git Bash) jq fixes; a no-op elsewhere.
+. "$(dirname "${BASH_SOURCE[0]}")/_portable.sh" 2>/dev/null ||
+  case "${OSTYPE:-}" in msys* | cygwin*) echo "$0: _portable.sh missing; jq output may carry CRLF" >&2 ;; esac
 
 SIGNATURE_TEXT="Posted by Claude Code on behalf of Jason Anthony."
 
@@ -67,5 +70,6 @@ else
 _${SIGNATURE_TEXT}_"
 fi
 
-printf '%s' "$input" | jq -c --arg t "$signed" \
-  '{hookSpecificOutput:{hookEventName:"PreToolUse",updatedInput:(.tool_input + {text:$t})}}'
+# Via stdin, not --arg: long comments overflow the Windows command line (see secret-output-guard.sh).
+{ printf '%s' "$input" | jq -c '.tool_input'; printf '%s' "$signed" | jq -Rs .; } |
+  jq -c -s '{hookSpecificOutput:{hookEventName:"PreToolUse",updatedInput:(.[0] + {text:.[1]})}}'

@@ -39,7 +39,7 @@ vendored in this repo because it holds machine-specific MCP config and permissio
 
    ```sh
    mkdir -p ~/.claude/hooks
-   cp hooks/*.sh hooks/*.pl ~/.claude/hooks/
+   cp hooks/*.sh hooks/*.pl ~/.claude/hooks/   # includes _portable.sh, which the hooks source
    chmod +x ~/.claude/hooks/*.sh ~/.claude/hooks/*.pl
    ```
 
@@ -92,6 +92,31 @@ vendored in this repo because it holds machine-specific MCP config and permissio
    that exits in milliseconds.
 
 3. Review or disable any hook later with `/hooks`.
+
+### Windows (Git Bash)
+
+The same scripts run under Git for Windows; `_portable.sh` (sourced by each hook, never
+registered) handles the differences. To install:
+
+- Install jq: `winget install jqlang.jq` (1.7+). The hooks find it in the winget folders even
+  before Claude Code is restarted, and run it with `-b`. A native `jq.exe` otherwise writes
+  CRLF, and the stray `\r` would corrupt multi-line commands and heredocs that
+  `secret-output-guard.sh` rewrites. An older jq without `-b` (1.6) falls back to stripping `\r`.
+- Large values reach jq on stdin, never as `--arg`: Windows caps a command line at ~32 KB, and
+  a jq that fails to start leaves the hook silent, which lets the call through unguarded.
+- Register each hook through Git Bash explicitly, with Windows paths. A bare `bash` can
+  resolve to WSL's `bash.exe`, which cannot see the Windows home directory:
+
+  ```json
+  { "type": "command", "command": "\"C:/Program Files/Git/bin/bash.exe\" \"C:/Users/<you>/.claude/hooks/secret-output-guard.sh\"", "timeout": 10 }
+  ```
+
+- Keep the scripts LF. `.gitattributes` pins `*.sh`/`*.pl` to LF so `core.autocrlf=true`
+  cannot convert them, but git does not rewrite files already checked out. In an existing
+  clone, refresh them once before copying:
+  `rm hooks/*.sh hooks/*.pl scripts/*.sh && git checkout -- hooks scripts`.
+- Hooks that guard macOS-only commands (`security find-generic-password`, LaunchAgent plists)
+  never fire on Windows, but nothing breaks.
 
 ## Verifying
 

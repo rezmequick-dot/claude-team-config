@@ -31,6 +31,9 @@
 #   - Detection is regex over the command text, biased toward blocking. A string that merely
 #     mentions `gh pr create` inside an echo will be denied; add the signature or rephrase.
 set -uo pipefail
+# Windows (Git Bash) jq fixes; a no-op elsewhere.
+. "$(dirname "${BASH_SOURCE[0]}")/_portable.sh" 2>/dev/null ||
+  case "${OSTYPE:-}" in msys* | cygwin*) echo "$0: _portable.sh missing; jq output may carry CRLF" >&2 ;; esac
 
 MARKER='on behalf of Jason Anthony'
 SIG='Posted by Claude Code on behalf of Jason Anthony.'

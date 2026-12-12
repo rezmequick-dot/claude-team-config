@@ -17,6 +17,9 @@
 #   - If redaction fails (unparseable result), the original passes through: blocking every
 #     MCP call on a parser error would be worse. The failure is noted to the model.
 set -uo pipefail
+# Windows (Git Bash) jq fixes; a no-op elsewhere.
+. "$(dirname "${BASH_SOURCE[0]}")/_portable.sh" 2>/dev/null ||
+  case "${OSTYPE:-}" in msys* | cygwin*) echo "$0: _portable.sh missing; jq output may carry CRLF" >&2 ;; esac
 
 REDACTOR="$HOME/.claude/hooks/redact-output.pl"
 input=$(cat)
@@ -32,4 +35,5 @@ fi
 # Compare canonical forms so key order alone doesn't count as a change.
 [ "$(printf '%s' "$orig" | jq -cS .)" = "$(printf '%s' "$red" | jq -cS .)" ] && exit 0
 
-jq -n --argjson r "$red" '{hookSpecificOutput:{hookEventName:"PostToolUse",updatedMCPToolOutput:$r}}'
+# Via stdin, not --argjson: large results overflow the Windows command line (see secret-output-guard.sh).
+printf '%s' "$red" | jq '{hookSpecificOutput:{hookEventName:"PostToolUse",updatedMCPToolOutput:.}}'
