@@ -10,6 +10,11 @@
 - Never skip hooks (--no-verify) unless explicitly asked.
 - Prefer creating new commits over amending existing ones.
 
+## Workspace Layout
+- Clone every repo into the workspace folder: `~/workspace/<repo>` on macOS, `~/Documents/workspace/<repo>` on Windows. Never clone into the home folder, Documents or Desktop directly — sessions started there drop clones wherever they run.
+- Session worktrees live under `<repo>/.claude/worktrees` (Claude Code's default). A worktree made by hand goes inside the workspace folder too, never as a loose sibling elsewhere.
+- Remove a worktree once its PR merges or is abandoned — `/pr-merged` does this. Stash or commit uncommitted work first; never `--force` it away.
+
 ## Code Style
 - Add comments to explain non-obvious logic, edge cases, and intent.
 - Do not add comments to self-evident code.

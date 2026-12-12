@@ -1,5 +1,5 @@
 ---
-description: Post-merge cleanup — checkout main, pull latest, delete the feature branch, and close the linked work item.
+description: Post-merge cleanup — remove the PR's worktree, checkout main, pull latest, delete the feature branch, and close the linked work item.
 argument-hint: PR number or branch name (optional — auto-detected from recently merged PRs if omitted)
 ---
 
@@ -22,7 +22,15 @@ Capture:
 
 ## Step 2: Git cleanup
 
-Run these in order:
+First, remove any worktree that has the branch checked out — git refuses to delete a branch a worktree is using, and that refusal is how stale worktrees and branches pile up. Find it with `git worktree list --porcelain` (the `worktree` line above `branch refs/heads/<BRANCH_NAME>`). If this session is running inside that worktree, `cd` to the main checkout first.
+
+```bash
+git -C <WORKTREE_PATH> status --porcelain   # must be empty — if not, stop and ask: stash or commit first
+git worktree remove <WORKTREE_PATH>         # no --force: refuses if anything is unsaved
+git worktree prune
+```
+
+Then, from the main checkout:
 
 ```bash
 git checkout main
@@ -31,6 +39,15 @@ git pull origin main
 git branch -d <BRANCH_NAME>          # safe delete (will fail if unmerged — good)
 git push origin --delete <BRANCH_NAME>  # delete remote (ignore error if already gone)
 ```
+
+`git branch -d` also refuses a **squash-merged** branch, because its commits never reach `main` by SHA. Only in that case, force-delete after proving nothing would be lost — the local tip must be exactly the commit the PR merged, or an ancestor of it:
+
+```bash
+PR_HEAD=$(gh pr view <PR_NUMBER> --json headRefOid --jq .headRefOid)
+git merge-base --is-ancestor <BRANCH_NAME> "$PR_HEAD" && git branch -D <BRANCH_NAME>
+```
+
+If that check fails, the branch has commits added after the PR — leave it and report them.
 
 Confirm `git log --oneline -1` matches the merge commit from the PR.
 
@@ -99,6 +116,7 @@ If no work item number is found in the PR body, skip this step and note it in th
 ## Step 4: Summary
 
 Report back:
+- Worktree removed (or "none")
 - Branch deleted (local + remote)
 - `main` is now at commit: `<sha> <message>`
 - Work item #`<N>` → Closed  (or "no work item ticket found")
