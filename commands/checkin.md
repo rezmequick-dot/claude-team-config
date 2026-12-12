@@ -232,9 +232,14 @@ the rest. Then, in this order:
        `comment` is a plain note.
      - Actions apply in order. `expectedRev` may be omitted on a later action for the same
        ticket: the rev is carried forward.
-   - Run `nightshift decide --batch <file>` **once per reply**. A PreToolUse hook
-     (`hooks/nightshift-decide-gate.sh`) stops for the Stakeholder to approve the batch; do not
-     try to route around it. If it is denied, report that and stop.
+     - `set_state` may target only New, Active, Refinement, Blocked or Closed; anything else is
+       refused before it is queued.
+   - Hash the file once it is final (`shasum -a 256 <file>`) and run
+     `nightshift decide --batch <file> --sha256 <hex>` **once per reply**. The hash binds the
+     Stakeholder's approval to those exact bytes: the hook denies a missing or mismatched hash,
+     and `decide` re-hashes what it reads and refuses a mismatch. Do not edit the file after
+     hashing. A PreToolUse hook (`hooks/nightshift-decide-gate.sh`) stops for the Stakeholder to
+     approve the batch; do not try to route around it. If it is denied, report that and stop.
    - A rev conflict is parked by the daemon, not applied. Report it as pending, not done.
 6. **nightshift merges**: after merging, run `nightshift upgrade --dry-run`, then `nightshift
    upgrade`, only if the reply asked for the daemon to be upgraded; otherwise say it is needed.
