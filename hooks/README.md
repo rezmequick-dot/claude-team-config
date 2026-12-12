@@ -187,6 +187,13 @@ over 4000 characters is denied rather than clipped, matching decide's own cap. T
 the `copilot-ado-loop` alias, and any `decide` word together with `--batch` or `--sha256`
 whatever the binary is called.
 
+**What the gate does not do.** It reads command text only. A script that calls `decide`
+(`bash run.sh`, a Python one-liner) passes through, and `PATH=<dir>:$PATH nightshift decide ...`
+shows the right batch but runs whatever `nightshift` is in that dir. So it guards against
+mistakes and a drifting session, not against one set on getting around it. The binding that
+holds regardless is the daemon side: the worker sandbox, the ledger, and `decide`'s own hash
+check.
+
 **Which modes prompt.** Per the Claude Code docs (hooks, "PreToolUse `ask` decisions in auto
 mode"): "In auto mode, a PreToolUse hook's `"ask"` normally sends the tool call to the
 permission prompt, and the classifier doesn't decide it." For `bypassPermissions` the docs say
