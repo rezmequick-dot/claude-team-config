@@ -30,6 +30,14 @@ stage run. `agent-write-guard.sh` also skips sessions whose working directory is
 `LOOP_OWNED_CHECKOUT`, the checkout the loop daemon owns. It is empty by default: set it in the
 environment Claude Code runs in, or loop-spawned sessions there will be denied too.
 
+**jq is required, and its absence fails closed.** Every hook parses its payload with jq. Without
+it they used to read empty input and allow everything, silently. Now each PreToolUse hook denies
+the call with a message to install jq, and `mcp-output-redact.sh` (which cannot block) tells the
+model the result was not redacted. With jq missing, every Bash, Read and Grep call is denied
+until it is installed, and the loop's stage runs are no exception for the two secret guards
+(only the attribution guards skip `NIGHTSHIFT_AGENT_SESSION`). `LOOP_OWNED_CHECKOUT` is read
+from the payload, so it cannot exempt a session while jq is missing.
+
 ## Install
 
 Copying a script here is not enough — hooks must also be registered. `settings.json` is not

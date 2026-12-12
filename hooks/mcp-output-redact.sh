@@ -20,6 +20,9 @@ set -uo pipefail
 # Windows (Git Bash) jq fixes; a no-op elsewhere.
 . "$(dirname "${BASH_SOURCE[0]}")/_portable.sh" 2>/dev/null ||
   case "${OSTYPE:-}" in msys* | cygwin*) echo "$0: _portable.sh missing; jq output may carry CRLF" >&2 ;; esac
+# Without jq this hook cannot read the result, and a PostToolUse hook cannot block it. Say so,
+# rather than passing it on silently. type -P: see secret-output-guard.sh.
+type -P jq >/dev/null 2>&1 || { printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"mcp-output-redact: jq is not installed or not on PATH, so this tool result was NOT redacted. Do not repeat any secret or personal data it contains, and tell the user to install jq."}}'; exit 0; }
 
 REDACTOR="$HOME/.claude/hooks/redact-output.pl"
 input=$(cat)

@@ -34,6 +34,12 @@ set -uo pipefail
 # Windows (Git Bash) jq fixes; a no-op elsewhere.
 . "$(dirname "${BASH_SOURCE[0]}")/_portable.sh" 2>/dev/null ||
   case "${OSTYPE:-}" in msys* | cygwin*) echo "$0: _portable.sh missing; jq output may carry CRLF" >&2 ;; esac
+# Loop stage runs are exempt (see README); checked first because it needs no jq.
+[ -z "${NIGHTSHIFT_AGENT_SESSION:-}" ] || exit 0
+# Fail closed without jq: every check below parses the payload with jq, and with no jq they
+# would all read empty input and allow the call. type -P (not command -v) so the Windows jq
+# shim function in _portable.sh cannot stand in for a missing binary.
+type -P jq >/dev/null 2>&1 || { printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Blocked by agent-write-guard: jq is not installed or not on PATH, so this guard cannot inspect the call and is failing closed. Ask the user to install jq themselves (macOS: brew install jq; Windows: winget install jqlang.jq), then retry."}}'; exit 0; }
 
 MARKER='on behalf of Jason Anthony'
 SIG='Posted by Claude Code on behalf of Jason Anthony.'
@@ -45,7 +51,6 @@ input=$(cat)
 cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // empty')
 [ -n "$cmd" ] || exit 0
 
-[ -z "${NIGHTSHIFT_AGENT_SESSION:-}" ] || exit 0
 cwd=$(printf '%s' "$input" | jq -r '.cwd // empty')
 if [ -n "$LOOP_OWNED_CHECKOUT" ]; then
   case "$cwd" in "$LOOP_OWNED_CHECKOUT"|"$LOOP_OWNED_CHECKOUT"/*) exit 0 ;; esac
