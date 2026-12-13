@@ -12,14 +12,17 @@
 #
 # BEHAVIOUR
 #   Returns permissionDecision "ask" with a reason that says this is a Stakeholder decision
-#   batch and, when the batch file is readable, prints every action in full so the prompt
-#   itself carries what is being approved. Anything that is not a `nightshift decide`
-#   invocation passes through untouched (no output, exit 0).
+#   batch, prints every action in full and the file's sha256, so the prompt itself carries what
+#   is being approved. Returns "deny" when the batch cannot be shown and bound to the approval
+#   (no --batch, missing or mismatched --sha256, symlink, oversize, bad JSON). Anything that is
+#   not a `nightshift decide` invocation passes through untouched (no output, exit 0).
 #
-#   Recognised: `nightshift decide`, a path to the binary, `npx|bunx|pnpm dlx|yarn dlx|
+#   Recognised: `nightshift decide` or `copilot-ado-loop decide`, a path to either binary, `npx|bunx|pnpm dlx|yarn dlx|
 #   npm exec nightshift decide`, `node <path containing nightshift> ... decide`, env-var and
 #   sudo/env/time prefixes, and any of these after `&&`, `||`, `;`, `|`, a newline, inside
 #   `$(...)` or backticks, or inside `bash -c` / `sh -c` / `eval`.
+#   Also any bare `decide` word together with --batch or --sha256, whatever the binary.
+#   A recognised call is then DENIED unless it is a single simple command with each flag once.
 #   Not recognised (by design): the text appearing inside a quoted string, such as
 #   `grep "nightshift decide" notes.md` or `echo 'nightshift decide'`.
 #
@@ -29,8 +32,10 @@
 #   - "ask" is documented to prompt in auto mode. Under bypassPermissions the docs do not say a
 #     hook "ask" prompts; they say an explicit `ask` PERMISSION RULE does. Register the rule in
 #     hooks/README.md alongside this hook so the gate holds in every mode.
-#   - The batch is read at prompt time. A file edited between approval and execution is not
-#     detected; the daemon-side validation and the 0600 inbox are the backstop there.
+#   - The approval is bound to the file's bytes: the command must carry `--sha256 <hex>` of the
+#     batch, this hook denies a missing or mismatched hash, and `nightshift decide` re-hashes the
+#     file it reads and refuses a mismatch. A batch swapped after approval therefore fails.
+#     Symlinks, non-regular files and files over 256 KiB are denied, matching decide.
 #   - A command line assembled at run time (`$CMD`, `eval "$x"` with a variable) cannot be seen.
 set -uo pipefail
 # Windows (Git Bash) jq fixes; a no-op elsewhere.
@@ -65,7 +70,7 @@ is_decide_segment() {
   base="${w[$i]##*/}"
   i=$((i + 1))
   case "$base" in
-    nightshift | nightshift.js | nightshift.mjs | nightshift.cjs)
+    nightshift | nightshift.js | nightshift.mjs | nightshift.cjs | copilot-ado-loop | copilot-ado-loop.js | copilot-ado-loop.mjs | copilot-ado-loop.cjs)
       : ;;
     npx | bunx | pnpx | pnpm | yarn | npm | bun | node | tsx | ts-node | deno)
       # Runner: find the nightshift entry point among the words, then require `decide` after it.
@@ -73,7 +78,7 @@ is_decide_segment() {
       for ((j = i; j < n; j++)); do
         if [ "$found" -eq 0 ]; then
           case "${w[$j]}" in
-            *nightshift*) found=1 ;;
+            *nightshift* | *copilot-ado-loop*) found=1 ;;
           esac
         fi
       done
@@ -81,7 +86,7 @@ is_decide_segment() {
       # Drop everything up to and including the nightshift word.
       while [ "$i" -lt "$n" ]; do
         case "${w[$i]}" in
-          *nightshift*) i=$((i + 1)); break ;;
+          *nightshift* | *copilot-ado-loop*) i=$((i + 1)); break ;;
         esac
         i=$((i + 1))
       done
@@ -119,7 +124,35 @@ if [ "$matched" -eq 0 ]; then
   done <<<"$segments"
 fi
 
+# 3. Whatever the binary is called (an alias, `npm run cli --`, a dist path), a bare `decide` word
+#    together with --batch or --sha256 is treated as a decide call. Over-matching only costs a prompt.
+if [ "$matched" -eq 0 ]; then
+  bl=$(printf '%s' "$cmd" | perl -0pe 's/"(?:\\.|[^"\\])*"|\x27[^\x27]*\x27/""/g' 2>/dev/null || printf '%s' "$cmd")
+  if [[ "$bl" =~ (^|[[:space:]\;\&\|\(\`])decide([[:space:]]|$) ]] && [[ "$cmd" == *--batch* || "$cmd" == *--sha256* ]]; then
+    matched=1
+  fi
+fi
+
 [ "$matched" -eq 1 ] || exit 0
+
+deny() {
+  jq -n --arg reason "Blocked by nightshift-decide-gate: $1" \
+    '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$reason}}'
+  exit 0
+}
+
+# What is shown must be what runs. A repeated flag lets the prompt show one batch while decide
+# (which keeps the last value) queues another, and a compound command can hide a decoy flag in
+# another segment or in quoted text. So: each flag exactly once, anywhere in the raw text, and the
+# decide call must be a single simple command.
+nb=$(printf '%s' "$cmd" | grep -o -- '--batch' | wc -l | tr -d ' ')
+ns=$(printf '%s' "$cmd" | grep -o -- '--sha256' | wc -l | tr -d ' ')
+[ "$nb" -le 1 ] && [ "$ns" -le 1 ] ||
+  deny "--batch or --sha256 appears more than once in the command, so the batch shown could differ from the batch queued. Pass each exactly once."
+case "$cmd" in
+  *';'* | *'&'* | *'|'* | *'`'* | *'$('* | *'<'* | *'>'* | *$'\n'*)
+    deny "run nightshift decide as a single simple command, with no ; && || | pipes, redirects, newlines or command substitution: nightshift decide --batch <file> --sha256 <hex>" ;;
+esac
 
 # Pull the --batch path out of the original command so the prompt can show the batch itself.
 batch=""
@@ -129,31 +162,59 @@ if [[ "$cmd" =~ --batch[=[:space:]]+\"([^\"]+)\" ]] || [[ "$cmd" =~ --batch[=[:s
 fi
 case "$batch" in "~/"*) batch="$HOME/${batch#\~/}" ;; esac
 
+# The approval must be bound to the exact bytes the Stakeholder reads. `nightshift decide`
+# requires --sha256 and re-hashes the file it reads, so a batch swapped between this prompt and
+# the command fails there. Here: hash a private snapshot, render the prompt from that same
+# snapshot, and refuse (deny, not ask) when the command's hash is missing or different, so a
+# mismatched batch cannot be approved by mistake.
+[ -n "$batch" ] || deny "no --batch file in the command. Write the batch to a file and pass --batch <file> --sha256 <hex>."
+[[ "$batch" != *'$'* ]] || deny "the --batch path uses a shell variable, so the batch cannot be shown for approval. Pass a literal path."
+# Mirror decide's O_NOFOLLOW + regular-file rule; a symlink could be repointed after approval.
+{ [ -f "$batch" ] && [ ! -L "$batch" ] && [ -r "$batch" ]; } ||
+  deny "the batch file $batch is missing, unreadable, a symlink or not a regular file."
+
+snap=$(mktemp "${TMPDIR:-/tmp}/ns-decide-gate.XXXXXX") || deny "could not create a private snapshot of the batch."
+trap 'rm -f "$snap"' EXIT
+# 256 KiB + 1 byte: decide's cap is 256 KiB, so reading one more byte detects an oversize file.
+head -c 262145 "$batch" >"$snap" 2>/dev/null || deny "could not read the batch file $batch."
+[ "$(wc -c <"$snap" | tr -d ' ')" -le 262144 ] || deny "the batch file is larger than 256 KiB."
+if type -P shasum >/dev/null 2>&1; then
+  actual=$(shasum -a 256 "$snap" | cut -d' ' -f1)
+elif type -P sha256sum >/dev/null 2>&1; then
+  actual=$(sha256sum "$snap" | cut -d' ' -f1)
+else
+  deny "neither shasum nor sha256sum is available, so the batch cannot be bound to the approval."
+fi
+
+given=""
+if [[ "$cmd" =~ --sha256[=[:space:]]+[\"\']?([0-9A-Fa-f]{64})[\"\']? ]]; then
+  given=$(printf '%s' "${BASH_REMATCH[1]}" | tr 'A-F' 'a-f')
+fi
+[ -n "$given" ] || deny "the command has no --sha256. Re-run it as: nightshift decide --batch $batch --sha256 $actual"
+[ "$given" = "$actual" ] || deny "--sha256 does not match the batch file (file is $actual). The batch changed after the hash was taken; re-read it, show it to the Stakeholder again, and re-run with the new hash."
+
 reason="NIGHTSHIFT STAKEHOLDER DECISION BATCH. This command records decisions that the loop will treat as the Stakeholder's own words, and acts on them. Read the batch below before approving; approve only if every action is what you decided. If it is not, deny."
 
-body=""
-if [ -n "$batch" ] && [[ "$batch" != *'$'* ]] && [ -r "$batch" ]; then
-  # Render at most 12000 bytes of the file: enough for any real batch, bounded for a hostile one.
-  body=$(head -c 12000 "$batch" | jq -r '
-      def clip: if length > 1500 then .[0:1500] + " ...[truncated]" else . end;
-      "Your approved words (verbatim): " + ((.approvedWords // "(missing)") | tostring | clip),
-      "Session: " + ((.sessionId // "(none)") | tostring),
-      ((.actions // [])[] | "\n- " + (.kind // "?" | tostring) + " ADO-" + (.adoId | tostring)
-        + (if .expectedRev != null then " (expectedRev " + (.expectedRev | tostring) + ")" else "" end)
-        + (if .state then "\n  state: " + (.state | tostring) else "" end)
-        + (if .reason then "\n  reason: " + (.reason | tostring | clip) else "" end)
-        + (if .text then "\n  text: " + (.text | tostring | clip) else "" end)
-        + (if .feedback then "\n  feedback: " + (.feedback | tostring | clip) else "" end))
-    ' 2>/dev/null) || body=""
-fi
+# Every field is shown in full or the batch is denied: a clipped tail would still be queued.
+# 4000 matches decide's MAX_RELAYED_FIELD_CHARS. Strings are shown JSON-quoted, so an embedded
+# newline prints as \n and cannot draw a fake action line in the prompt.
+toolong=$(jq -r '[.approvedWords, ((.actions // [])[]? | .text, .feedback, .reason)]
+    | map(select(type == "string" and length > 4000)) | length' "$snap" 2>/dev/null) || toolong=""
+[ -n "$toolong" ] || deny "the batch file $batch is not valid batch JSON, so it cannot be shown for approval."
+[ "$toolong" -eq 0 ] || deny "a text field in the batch is longer than 4000 characters, too long to show in full for approval. Split it or shorten it."
+body=$(jq -r '
+    "Your approved words (verbatim): " + ((.approvedWords // "(missing)") | tojson),
+    "Session: " + ((.sessionId // "(none)") | tojson),
+    ((.actions // [])[] | "\n- " + (.kind // "?" | tostring) + " ADO-" + (.adoId | tostring)
+      + (if .expectedRev != null then " (expectedRev " + (.expectedRev | tostring) + ")" else "" end)
+      + (if .state then "\n  state: " + (.state | tojson) else "" end)
+      + (if .reason then "\n  reason: " + (.reason | tojson) else "" end)
+      + (if .text then "\n  text: " + (.text | tojson) else "" end)
+      + (if .feedback then "\n  feedback: " + (.feedback | tojson) else "" end))
+  ' "$snap" 2>/dev/null) || body=""
 
-if [ -n "$body" ]; then
-  reason="$reason"$'\n\n'"Batch file: $batch"$'\n'"$body"
-elif [ -n "$batch" ]; then
-  reason="$reason"$'\n\n'"Batch file: $batch (could not be read or parsed here; open it and read it in full before approving)."
-else
-  reason="$reason"$'\n\n'"No --batch file was found in the command; read the full command above before approving."
-fi
+[ -n "$body" ] || deny "the batch file $batch is not valid batch JSON, so it cannot be shown for approval."
+reason="$reason"$'\n\n'"Batch file: $batch"$'\n'"sha256: $actual (nightshift decide refuses the batch if the file no longer matches)"$'\n'"$body"
 
 jq -n --arg reason "$reason" \
   '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$reason}}'
